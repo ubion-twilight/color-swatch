@@ -50,6 +50,9 @@ ipcMain.on('minimize', () => win.minimize());
 ipcMain.on('close', () => win.close());
 
 /* ---- 화면 스포이드: koffi로 Win32 API를 앱 안에서 직접 호출 (PowerShell 없음) ---- */
+const LOGF = path.join(__dirname, 'picker-debug.log');
+const dlog = m => { try { fs.appendFileSync(LOGF, new Date().toISOString() + ' ' + m + '\n'); } catch (e) {} };
+process.on('uncaughtException', e => dlog('uncaught: ' + (e && e.stack || e)));
 const HEADER_H = 40; // 앱 상단 헤더(고정/최소화/닫기) 높이
 const N = 11, HALF = 5;
 let picking = null, api = null;
@@ -66,8 +69,10 @@ function initNative() {
       ReleaseDC: u32.func('int __stdcall ReleaseDC(void *h, void *dc)'),
       GetPixel: g32.func('uint32 __stdcall GetPixel(void *dc, int x, int y)')
     };
+    dlog('koffi OK');
     return api;
   } catch (e) {
+    dlog('koffi FAIL: ' + (e && e.stack || e));
     dialog.showErrorBox('스포이드 오류', 'koffi 로드 실패: ' + (e && e.message));
     return null;
   }
@@ -75,18 +80,21 @@ function initNative() {
 const h2 = v => (v < 16 ? '0' : '') + v.toString(16).toUpperCase();
 
 function pickColor() {
+  dlog('pickColor called, platform=' + process.platform + ', picking=' + !!picking);
   if (picking) return picking.promise;
   if (process.platform !== 'win32' || !initNative()) return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
   const wins = []; let timer, preview, last = null, shown = null, previewReady = false;
   const mine = () => picking && picking.promise === promise;
   const finish = hex => {
+    dlog('finish ' + hex);
     if (!mine()) return;
     picking = null; clearInterval(timer);
     wins.forEach(w => { if (!w.isDestroyed()) w.destroy(); });
     if (win && !win.isDestroyed()) win.focus();
     resolve(hex || null);
   };
+  dlog('start overlays=' + screen.getAllDisplays().length);
   picking = { promise, finish, getColor: () => last };
 
   // 클릭/ESC를 받는 거의 투명한 오버레이
@@ -99,8 +107,10 @@ function pickColor() {
     });
     ow.setContentProtection(true);
     ow.setAlwaysOnTop(true, 'screen-saver');
+    ow.webContents.on('did-fail-load', (e, c, d) => dlog('overlay load fail ' + c + ' ' + d));
+    ow.webContents.on('console-message', (e, l, m) => dlog('overlay console: ' + m));
     ow.loadFile('picker.html');
-    ow.webContents.once('did-finish-load', () => { if (!ow.isDestroyed()) { ow.show(); ow.focus(); } });
+    ow.webContents.once('did-finish-load', () => { dlog('overlay loaded'); if (!ow.isDestroyed()) { ow.show(); ow.focus(); } });
     wins.push(ow);
   });
 
@@ -112,8 +122,10 @@ function pickColor() {
   preview.setIgnoreMouseEvents(true);
   preview.setContentProtection(true);
   preview.setAlwaysOnTop(true, 'screen-saver');
+  preview.webContents.on('did-fail-load', (e, c, d) => dlog('preview load fail ' + c + ' ' + d));
+  preview.webContents.on('console-message', (e, l, m) => dlog('preview console: ' + m));
   preview.loadFile('preview.html');
-  preview.webContents.once('did-finish-load', () => { previewReady = true; });
+  preview.webContents.once('did-finish-load', () => { previewReady = true; dlog('preview loaded'); });
   wins.push(preview);
 
   const tick = () => {
@@ -131,6 +143,7 @@ function pickColor() {
         grid += c === 0xFFFFFFFF ? '000000' : h2(c & 255) + h2((c >>> 8) & 255) + h2((c >>> 16) & 255);
       }
       api.ReleaseDC(null, dc);
+      if (!tick.n) { tick.n = 1; dlog('first tick pt=' + pt.x + ',' + pt.y + ' grid=' + grid.slice(0, 12)); }
       last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
       if (previewReady && !preview.isDestroyed()) {
         preview.setPosition(Math.round(dip.x - 70), Math.round(dip.y - 70));
@@ -138,6 +151,7 @@ function pickColor() {
         if (!preview.isVisible()) preview.showInactive();
       }
     } catch (e) {
+      dlog('tick error: ' + (e && e.stack || e));
       dialog.showErrorBox('스포이드 오류', String(e && e.stack || e).slice(0, 1500));
       finish(null);
     }
@@ -145,7 +159,7 @@ function pickColor() {
   timer = setInterval(tick, 16);
   return promise;
 }
-ipcMain.handle('pick-color', () => pickColor());
+ipcMain.handle('pick-color', () => { dlog('ipc pick-color'); return pickColor(); });
 ipcMain.on('picker-done', (e, ok) => { if (picking) picking.finish(ok ? picking.getColor() : null); });
 
 if (!app.requestSingleInstanceLock()) app.quit();
