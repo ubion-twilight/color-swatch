@@ -68,18 +68,19 @@ public class PX {
 }
 "@
 [PX]::SetProcessDPIAware() | Out-Null
+Add-Type -AssemblyName System.Drawing
+$n = 11; $h = 5
+$bmp = New-Object System.Drawing.Bitmap $n, $n
+$g = [System.Drawing.Graphics]::FromImage($bmp)
 $o = [Console]::Out
 while ($true) {
   $p = New-Object PX+PT
   [PX]::GetCursorPos([ref]$p) | Out-Null
-  $dc = [PX]::GetDC([IntPtr]::Zero)
-  $c = [PX]::GetPixel($dc, $p.X, $p.Y)
-  [PX]::ReleaseDC([IntPtr]::Zero, $dc) | Out-Null
-  if ($c -ne 4294967295) {
-    $o.WriteLine(('#{0:X2}{1:X2}{2:X2}' -f ($c -band 255), (($c -shr 8) -band 255), (($c -shr 16) -band 255)))
-    $o.Flush()
-  }
-  Start-Sleep -Milliseconds 20
+  $g.CopyFromScreen($p.X - $h, $p.Y - $h, 0, 0, $bmp.Size)
+  $sb = New-Object System.Text.StringBuilder
+  for ($j = 0; $j -lt $n; $j++) { for ($i = 0; $i -lt $n; $i++) { $c = $bmp.GetPixel($i, $j); [void]$sb.Append(('{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B)) } }
+  $o.WriteLine($sb.ToString()); $o.Flush()
+  Start-Sleep -Milliseconds 25
 }
 `;
 
@@ -87,7 +88,7 @@ function pickColor() {
   if (picking) return picking.promise;
   if (process.platform !== 'win32') return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
-  const wins = []; let ps, timer, preview, last = null, buf = '', previewReady = false, shown = null;
+  const wins = []; let ps, timer, preview, last = null, lastGrid = null, buf = '', previewReady = false, shown = null;
   const mine = () => picking && picking.promise === promise;
   const finish = hex => {
     if (!mine()) return;
@@ -103,8 +104,8 @@ function pickColor() {
     '-EncodedCommand', Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')], { windowsHide: true });
   ps.stdout.on('data', d => {
     buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-    const l = lines.map(x => x.trim()).filter(x => /^#[0-9A-F]{6}$/.test(x)).pop();
-    if (l) last = l;
+    const l = lines.map(x => x.trim()).filter(x => /^[0-9A-F]{726}$/.test(x)).pop();
+    if (l) { lastGrid = l; last = '#' + l.substr(360, 6); }
   });
   ps.on('error', () => finish(null));
   ps.on('exit', () => finish(null));
@@ -125,7 +126,7 @@ function pickColor() {
 
   // 커서를 따라다니는 색 미리보기 (마우스 이벤트 통과)
   preview = new BrowserWindow({
-    width: 118, height: 34, frame: false, transparent: true, hasShadow: false, resizable: false,
+    width: 140, height: 166, frame: false, transparent: true, hasShadow: false, resizable: false,
     focusable: false, skipTaskbar: true, show: false, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
   });
@@ -143,10 +144,10 @@ function pickColor() {
     if (!previewReady || preview.isDestroyed()) return;
     const a = screen.getDisplayNearestPoint(p).bounds;
     let x = p.x + 18, y = p.y + 18;
-    if (x + 118 > a.x + a.width) x = p.x - 18 - 118;
-    if (y + 34 > a.y + a.height) y = p.y - 18 - 34;
+    if (x + 140 > a.x + a.width) x = p.x - 18 - 140;
+    if (y + 166 > a.y + a.height) y = p.y - 18 - 166;
     preview.setPosition(Math.round(x), Math.round(y));
-    if (last && last !== shown) { shown = last; preview.webContents.send('color', last); }
+    if (lastGrid && lastGrid !== shown) { shown = lastGrid; preview.webContents.send('color', { hex: last, grid: lastGrid }); }
     if (last && !preview.isVisible()) preview.showInactive();
   }, 25);
   return promise;

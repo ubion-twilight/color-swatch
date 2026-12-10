@@ -2,12 +2,25 @@
 <html><head><meta charset="UTF-8">
 <style>
   html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
-  #b{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:118px;height:34px;padding:0 10px;
-    background:rgba(20,21,26,.92);border:1px solid #fff;border-radius:8px;color:#fff;
-    font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
-  #c{width:18px;height:18px;border-radius:4px;border:1px solid #fff;flex:none;background:#000}
+  #b{box-sizing:border-box;width:140px;height:166px;padding:3px;background:rgba(20,21,26,.94);
+    border:1px solid #fff;border-radius:8px;color:#fff;font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
+  #cv{display:block;width:132px;height:132px;border-radius:5px;image-rendering:pixelated}
+  #r{display:flex;align-items:center;gap:6px;height:26px;padding:0 4px}
+  #c{width:14px;height:14px;border-radius:3px;border:1px solid #fff;flex:none;background:#000}
 </style></head>
-<body><div id="b"><i id="c"></i><span id="t">#------</span></div>
+<body><div id="b"><canvas id="cv" width="132" height="132"></canvas>
+<div id="r"><i id="c"></i><span id="t">#------</span></div></div>
 <script>
-window.picker.onColor(h => { document.getElementById('c').style.background = h; document.getElementById('t').textContent = h; });
+const N = 11, Z = 12, ctx = document.getElementById('cv').getContext('2d');
+window.picker.onColor(({ hex, grid }) => {
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    ctx.fillStyle = '#' + grid.substr((j * N + i) * 6, 6);
+    ctx.fillRect(i * Z, j * Z, Z, Z);
+  }
+  const m = (N >> 1) * Z;
+  ctx.lineWidth = 1; ctx.strokeStyle = '#000'; ctx.strokeRect(m - .5, m - .5, Z + 1, Z + 1);
+  ctx.strokeStyle = '#fff'; ctx.strokeRect(m + .5, m + .5, Z - 1, Z - 1);
+  document.getElementById('c').style.background = hex;
+  document.getElementById('t').textContent = hex;
+});
 </script></body></html>
