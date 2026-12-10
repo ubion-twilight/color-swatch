@@ -67,6 +67,7 @@ function initNative() {
       biCompression: 'uint32', biSizeImage: 'uint32', biXPelsPerMeter: 'int32', biYPelsPerMeter: 'int32', biClrUsed: 'uint32', biClrImportant: 'uint32' });
     const a = {
       GetCursorPos: u32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)'),
+      GetAsyncKeyState: u32.func('int16 __stdcall GetAsyncKeyState(int vk)'),
       GetDC: u32.func('void *__stdcall GetDC(void *h)'),
       ReleaseDC: u32.func('int __stdcall ReleaseDC(void *h, void *dc)'),
       CreateCompatibleDC: g32.func('void *__stdcall CreateCompatibleDC(void *dc)'),
@@ -136,7 +137,7 @@ function pickColor() {
   if (process.platform !== 'win32' || !initNative()) return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
   const P = ensureWins(), ds = screen.getAllDisplays();
-  let timer, last = null, shown = null, lastPos = '', cnt = 0;
+  let timer, last = null, shown = null, lastPos = '', cnt = 0, lastSend = 0, armed = false;
   const mine = () => picking && picking.promise === promise;
   const finish = (hex, why) => {
     dlog('finish ' + hex + ' (' + (why || '') + ')');
@@ -148,8 +149,7 @@ function pickColor() {
     resolve(hex || null);
   };
   picking = { promise, finish: h => finish(h, 'overlay'), getColor: () => last };
-  P.overlays.forEach((ow, i) => { if (ds[i]) ow.setBounds(ds[i].bounds); ow.show(); });
-  P.overlays[P.overlays.length - 1].focus();
+  // 오버레이 없이 키/마우스 상태를 직접 읽음 (오버레이가 화면 색을 바꾸는 문제 제거)
 
   const tick = () => {
     if (!win || win.isDestroyed()) return finish(null, 'no-win');
@@ -159,6 +159,10 @@ function pickColor() {
       const dip = screen.screenToDipPoint({ x: pt.x, y: pt.y });
       const b = win.getBounds();
       if (dip.x >= b.x && dip.x < b.x + b.width && dip.y >= b.y && dip.y < b.y + HEADER_H) return finish(null, 'header');
+      const kL = api.GetAsyncKeyState(0x01) < 0, kR = api.GetAsyncKeyState(0x02) < 0, kE = api.GetAsyncKeyState(0x1B) < 0;
+      if (kR || kE) return finish(null, 'cancel');
+      if (!kL) armed = true;
+      const clickNow = kL && armed;
       // 11x11 영역을 BitBlt 한 번 + GetDIBits 한 번으로 읽음
       const sdc = api.GetDC(null);
       const okBlt = api.BitBlt(api.mdc, 0, 0, N, N, sdc, pt.x - HALF, pt.y - HALF, 0x40CC0020);
@@ -178,10 +182,11 @@ function pickColor() {
       api.ReleaseDC(null, sdc);
       if (cnt < 5) { cnt++; dlog('tick#' + cnt + ' ms=' + (Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2) + ' pt=' + pt.x + ',' + pt.y + ' src=' + src + ' blt=' + okBlt + ' center=' + grid.substr((N * HALF + HALF) * 6, 6)); }
       last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
+      if (clickNow) return finish(last, 'click');
       if (P.ready && !P.preview.isDestroyed()) {
         const pos = Math.round(dip.x - 70) + ',' + Math.round(dip.y - 70);
         if (pos !== lastPos) { lastPos = pos; P.preview.setBounds({ x: Math.round(dip.x - 70), y: Math.round(dip.y - 70), width: 140, height: 166 }); }
-        if (grid !== shown) { shown = grid; if (!tick.s) { tick.s = 1; dlog('first send to preview, visible=' + P.preview.isVisible()); } P.preview.webContents.send('color', { hex: last, grid }); }
+        const nowT = Date.now(); if (grid !== shown && nowT - lastSend > 30) { shown = grid; lastSend = nowT; if (!tick.s) { tick.s = 1; dlog('first send to preview, visible=' + P.preview.isVisible()); } P.preview.webContents.send('color', { hex: last, grid }); }
         if (!P.preview.isVisible()) P.preview.showInactive();
       }
     } catch (e) {
@@ -190,7 +195,7 @@ function pickColor() {
       finish(null, 'error');
     }
   };
-  const loop = () => { if (!mine()) return; tick(); if (mine()) timer = setTimeout(loop, 8); };
+  const loop = () => { if (!mine()) return; tick(); if (mine()) timer = setTimeout(loop, 12); };
   timer = setTimeout(loop, 0);
   return promise;
 }
