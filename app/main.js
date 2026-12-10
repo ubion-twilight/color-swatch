@@ -122,6 +122,8 @@ function ensureWins() {
   preview.setAlwaysOnTop(true, 'screen-saver');
   const p = { overlays, preview, ready: false };
   preview.webContents.once('did-finish-load', () => { p.ready = true; dlog('preview loaded'); });
+  preview.webContents.on('console-message', (e, l, m) => { if (!/Security Warning/.test(m)) dlog('preview console: ' + m); });
+  preview.webContents.on('render-process-gone', (e, d) => dlog('preview gone: ' + d.reason));
   preview.loadFile('preview.html');
   pool = p;
   dlog('windows built in ' + (Date.now() - t0) + 'ms');
@@ -178,8 +180,8 @@ function pickColor() {
       last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
       if (P.ready && !P.preview.isDestroyed()) {
         const pos = Math.round(dip.x - 70) + ',' + Math.round(dip.y - 70);
-        if (pos !== lastPos) { lastPos = pos; P.preview.setPosition(Math.round(dip.x - 70), Math.round(dip.y - 70)); }
-        if (grid !== shown) { shown = grid; P.preview.webContents.send('color', { hex: last, grid }); }
+        if (pos !== lastPos) { lastPos = pos; P.preview.setBounds({ x: Math.round(dip.x - 70), y: Math.round(dip.y - 70), width: 140, height: 166 }); }
+        if (grid !== shown) { shown = grid; if (!tick.s) { tick.s = 1; dlog('first send to preview, visible=' + P.preview.isVisible()); } P.preview.webContents.send('color', { hex: last, grid }); }
         if (!P.preview.isVisible()) P.preview.showInactive();
       }
     } catch (e) {
