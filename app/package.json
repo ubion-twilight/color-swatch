@@ -18,7 +18,6 @@
     "files": [
       "main.js",
       "preload.js",
-      "picker.html",
       "picker-preload.js",
       "preview.html",
       "index.html",

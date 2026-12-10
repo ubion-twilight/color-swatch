@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html><head><meta charset="UTF-8">
+<!-- 스포이드 확대경 창: 커서 아래 11x11 픽셀을 12배로 확대하고 HEX 값을 표시 -->
 <style>
-  html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
+  html,body{margin:0;background:#14151a;overflow:hidden;user-select:none}
   #b{box-sizing:border-box;width:140px;height:166px;padding:3px;background:rgba(20,21,26,.94);
-    border:1px solid #fff;border-radius:8px;color:#fff;font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
+    border:1px solid #fff;border-radius:0;color:#fff;font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
   #cv{display:block;width:132px;height:132px;border-radius:5px;image-rendering:pixelated}
   #r{display:flex;align-items:center;gap:6px;height:26px;padding:0 4px}
   #c{width:14px;height:14px;border-radius:3px;border:1px solid #fff;flex:none;background:#000}
@@ -11,15 +12,20 @@
 <body><div id="b"><canvas id="cv" width="132" height="132"></canvas>
 <div id="r"><i id="c"></i><span id="t">#------</span></div></div>
 <script>
+// N: 격자 한 변 픽셀 수, Z: 한 픽셀을 그리는 확대 배율(px)
 const N = 11, Z = 12, ctx = document.getElementById('cv').getContext('2d');
+// 메인 프로세스가 보낸 색 데이터 수신: hex=중심색, grid='RRGGBB' x 121개 이어 붙인 문자열
 window.picker.onColor(({ hex, grid }) => {
+  // 격자의 각 픽셀을 Z x Z 사각형으로 그림
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     ctx.fillStyle = '#' + grid.substr((j * N + i) * 6, 6);
     ctx.fillRect(i * Z, j * Z, Z, Z);
   }
+  // 중심 픽셀(실제 커서 위치)을 검정+흰색 이중 테두리로 강조
   const m = (N >> 1) * Z;
   ctx.lineWidth = 1; ctx.strokeStyle = '#000'; ctx.strokeRect(m - .5, m - .5, Z + 1, Z + 1);
   ctx.strokeStyle = '#fff'; ctx.strokeRect(m + .5, m + .5, Z - 1, Z - 1);
+  // 하단 색 견본과 HEX 텍스트 갱신
   document.getElementById('c').style.background = hex;
   document.getElementById('t').textContent = hex;
 });
