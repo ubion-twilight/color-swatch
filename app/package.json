@@ -1,0 +1,34 @@
+{
+  "name": "color-swatch",
+  "version": "1.0.0",
+  "description": "Color swatch desktop widget",
+  "author": "color-swatch",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "latest",
+    "electron-builder": "latest"
+  },
+  "build": {
+    "appId": "local.colorswatch.widget",
+    "productName": "Color Swatch",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "package.json",
+      "icons/color-swatch.ico"
+    ],
+    "win": {
+      "target": "portable",
+      "signAndEditExecutable": false,
+      "icon": "icons/color-swatch.ico"
+    },
+    "portable": {
+      "artifactName": "ColorSwatch.exe"
+    }
+  }
+}

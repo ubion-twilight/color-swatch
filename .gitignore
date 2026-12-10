@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# build output (upload .exe to GitHub Releases instead)
+app/dist/
+dist/
+
+# logs
+npm-debug.log*
+*.log
+
+# OS / editor
+desktop.ini
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# personal chip backups
+color-swatch-backup*.json

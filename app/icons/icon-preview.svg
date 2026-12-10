@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" font-family="Malgun Gothic, Segoe UI, sans-serif">
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C8CFF"/>
+      <stop offset="1" stop-color="#FF7A9C"/>
+    </linearGradient>
+    <g id="iconA">
+      <rect width="256" height="256" rx="56" fill="#1F2026"/>
+      <g stroke="#1F2026" stroke-width="4">
+        <rect x="100" y="55" width="56" height="160" rx="16" fill="#FF7A9C" transform="rotate(-45 128 190)"/>
+        <rect x="100" y="55" width="56" height="160" rx="16" fill="#FFC857" transform="rotate(-15 128 190)"/>
+        <rect x="100" y="55" width="56" height="160" rx="16" fill="#4ED6A8" transform="rotate(15 128 190)"/>
+        <rect x="100" y="55" width="56" height="160" rx="16" fill="#7C8CFF" transform="rotate(45 128 190)"/>
+      </g>
+      <circle cx="128" cy="190" r="10" fill="#FFFFFF"/>
+    </g>
+    <g id="iconB">
+      <rect width="256" height="256" rx="56" fill="#F4F5F8"/>
+      <rect x="36" y="36" width="86" height="86" rx="22" fill="#7C8CFF"/>
+      <rect x="134" y="36" width="86" height="86" rx="43" fill="#FF7A9C"/>
+      <rect x="36" y="134" width="86" height="86" rx="22" fill="#FFC857"/>
+      <rect x="134" y="134" width="86" height="86" rx="22" fill="#4ED6A8"/>
+    </g>
+    <g id="iconC">
+      <rect width="256" height="256" rx="56" fill="url(#grad)"/>
+      <path d="M128 34 C128 34 58 114 58 158 A70 70 0 0 0 198 158 C198 114 128 34 128 34 Z" fill="#FFFFFF"/>
+      <path d="M117 128 L107 192 M149 128 L139 192 M97 147 L163 147 M93 173 L159 173" stroke="#6B72E8" stroke-width="11" stroke-linecap="round" fill="none"/>
+    </g>
+  </defs>
+
+  <rect width="960" height="460" fill="#2B2D36"/>
+
+  <use href="#iconA" transform="translate(48 40)"/>
+  <use href="#iconB" transform="translate(352 40)"/>
+  <use href="#iconC" transform="translate(656 40)"/>
+
+  <g fill="#FFFFFF" font-size="22" font-weight="700" text-anchor="middle">
+    <text x="176" y="336">A. 컬러 팬</text>
+    <text x="480" y="336">B. 컬러 칩</text>
+    <text x="784" y="336">C. HEX 드롭</text>
+  </g>
+
+  <use href="#iconA" transform="translate(152 370) scale(0.1875)"/>
+  <use href="#iconB" transform="translate(456 370) scale(0.1875)"/>
+  <use href="#iconC" transform="translate(760 370) scale(0.1875)"/>
+</svg>

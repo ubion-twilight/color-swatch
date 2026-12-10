@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Color Swatch</title>
+<style>
+  :root{
+    --bg:#16171b; --panel:#1f2026; --line:#2e3038; --text:#e8e9ee; --muted:#8b8e9a; --accent:#7c8cff;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{
+    font-family:"Pretendard","Malgun Gothic","Segoe UI",system-ui,sans-serif;
+    background:var(--bg); color:var(--text); padding:14px; min-width:300px; user-select:none;
+  }
+  .widget{max-width:420px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+  h1{font-size:13px;font-weight:600;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .proj{display:flex;gap:6px;align-items:center}
+  select,input[type=text]{
+    background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;
+    padding:7px 9px;font:inherit;font-size:13px;outline:none;min-width:0
+  }
+  select{flex:1}
+  #projEdit{flex:1;border-color:var(--accent);user-select:text}
+  /* 스크롤바 디자인 */
+  *{scrollbar-width:thin;scrollbar-color:#3a3d4a transparent}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#3a3d4a;border-radius:8px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:var(--accent);background-clip:content-box;border:2px solid transparent}
+  /* 프로젝트 리스트 */
+  .plist{
+    flex:1;min-width:0;height:123px;overflow-y:auto;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;padding:4px;display:flex;flex-direction:column;gap:3px
+  }
+  .pitem{
+    flex:0 0 26px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px;
+    border-radius:7px;font-size:13px;cursor:pointer;border:1px solid transparent;transition:.12s;
+    white-space:nowrap;overflow:hidden
+  }
+  .pitem span.n{overflow:hidden;text-overflow:ellipsis}
+  .pitem span.k{font-size:10.5px;color:var(--muted);flex:none}
+  .pitem:hover{background:rgba(124,140,255,.12)}
+  .pitem.on{background:rgba(124,140,255,.22);border-color:var(--accent);color:#fff}
+  .pitem.on span.k{color:#c5ccff}
+  .pitem.empty-slot{opacity:.3;cursor:default;font-style:italic;color:var(--muted)}
+  .pitem.empty-slot:hover{background:transparent}
+  select:focus,input[type=text]:focus{border-color:var(--accent)}
+  button{
+    background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;
+    padding:7px 10px;font:inherit;font-size:12px;cursor:pointer;transition:.15s
+  }
+  button:hover{border-color:var(--accent);color:#fff}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#10121c;font-weight:600}
+  button.primary:hover{filter:brightness(1.1)}
+  button.danger:hover,button.danger.armed{border-color:#ff6b6b;color:#ff6b6b}
+  .hidden{display:none !important}
+  .picker{display:flex;gap:10px;align-items:stretch}
+  .picker input[type=color]{
+    flex:none;align-self:center;width:68px;height:68px;aspect-ratio:1/1;border:none;border-radius:10px;padding:0;background:none;cursor:pointer
+  }
+  .picker input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+  .picker input[type=color]::-webkit-color-swatch{border:1px solid var(--line);border-radius:10px}
+  .fields{flex:1;display:flex;flex-direction:column;gap:6px}
+  .row{display:flex;gap:6px}
+  .row input{flex:1;user-select:text}
+  .swatch{
+    border-radius:12px;height:96px;display:flex;flex-direction:column;justify-content:center;align-items:center;
+    gap:2px;border:1px solid var(--line);transition:background .15s
+  }
+  .swatch .hex{font-size:26px;font-weight:700;letter-spacing:.06em;font-variant-numeric:tabular-nums;cursor:pointer}
+  .swatch .sub{font-size:14.3px;opacity:.85;font-variant-numeric:tabular-nums}
+  .chips{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding-bottom:4px}
+  .chip{
+    position:relative;flex:0 0 calc((100% - 24px) / 5);min-width:0;display:flex;flex-direction:column;
+    align-items:center;gap:5px;padding:6px 4px;border-radius:9px;border:1px solid var(--line);
+    background:var(--bg);cursor:pointer
+  }
+  .chip:hover{border-color:var(--accent)}
+  .chip .dot{display:block;width:100%;height:auto;aspect-ratio:1/1;border-radius:6px;border:1px solid var(--line)}
+  .chip .nm{width:100%;font-size:11px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chip .x{
+    position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;padding:0;font-size:11px;
+    line-height:16px;border:none;background:rgba(0,0,0,.6);color:#fff;visibility:hidden
+  }
+  .chip:hover .x{visibility:visible}
+  .chips .empty{flex:1}
+  .empty{color:var(--muted);font-size:12px;text-align:center;padding:14px 0}
+  .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .count{font-size:11px;color:var(--muted)}
+  .hint{font-size:11px;color:var(--muted);text-align:center}
+  #toast{
+    position:fixed;left:50%;bottom:16px;transform:translate(-50%,20px);background:#fff;color:#111;
+    padding:7px 14px;border-radius:20px;font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:.2s
+  }
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  .backup{display:flex;gap:6px;justify-content:flex-end}
+  body{padding:0}
+  .widget{padding:12px 14px 14px}
+  .widget > h1{display:none}
+  .bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:4px;padding:6px 8px 6px 14px;
+    background:var(--panel);border-bottom:1px solid var(--line);-webkit-app-region:drag}
+  .bar b{flex:1;font-size:12px;color:var(--muted);letter-spacing:.04em}
+  .bar button{-webkit-app-region:no-drag;padding:4px 9px;font-size:11.5px}
+  .bar button.on{background:var(--accent);border-color:var(--accent);color:#10121c;font-weight:600}
+  .bar #pinBtn.on{background:var(--bg);border-color:var(--line);color:var(--text);font-weight:400}
+  .bar #pinBtn.on:hover{border-color:var(--accent);color:#fff}
+  #addChip{white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>COLOR SWATCH</b>
+  <button id="pinBtn" title="항상 위에 고정">📌 고정</button>
+  <button id="minBtn" title="최소화">—</button>
+  <button id="closeBtn" title="닫기">✕</button>
+</div>
+<div class="widget">
+  <h1>Color Swatch</h1>
+
+  <div class="card">
+    <div class="picker">
+      <input type="color" id="picker" value="#7c8cff" title="컬러 피커">
+      <div class="fields">
+        <div class="row">
+          <input type="text" id="hexIn" value="#7C8CFF" maxlength="7" spellcheck="false" placeholder="#RRGGBB">
+        </div>
+        <div class="row">
+          <input type="text" id="nameIn" placeholder="칩 이름 (선택)">
+          <button id="addChip">컬러 칩 추가</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="swatch" id="swatch">
+    <div class="hex" id="swHex" title="더블클릭하여 HEX 복사">#7C8CFF</div>
+    <div class="sub" id="swRgb"></div>
+  </div>
+
+  <div class="card">
+    <div class="head"><h1 id="chipTitle">Chips</h1><span class="count" id="count"></span></div>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div class="hint">칩을 클릭해 불러온 뒤 HEX 코드를 더블클릭하면 복사됩니다</div>
+
+  <div class="card proj" id="projBar">
+    <div class="plist" id="projSel" title="프로젝트 선택"></div>
+    <input type="text" id="projEdit" class="hidden" maxlength="40" spellcheck="false">
+    <button id="projOk" class="primary hidden" title="확인">확인</button>
+    <button id="projCancel" class="hidden" title="취소">취소</button>
+    <button id="projAdd" title="프로젝트 추가">＋</button>
+    <button id="projRen" title="이름 변경">✎</button>
+    <button id="projDel" class="danger" title="프로젝트 삭제">🗑</button>
+  </div>
+  <div class="backup">
+    <button id="expBtn">내보내기</button>
+    <button id="impBtn" class="danger">가져오기</button>
+    <input type="file" id="impFile" accept=".json" class="hidden">
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+(() => {
+  const KEY = 'colorSwatchWidget.v1';
+  const $ = id => document.getElementById(id);
+  const uid = () => Math.random().toString(36).slice(2, 9);
+
+  let state;
+  try { state = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
+  if (!state || !Array.isArray(state.projects) || !state.projects.length) {
+    const id = uid();
+    state = { current: id, projects: [{ id, name: '기본 프로젝트', chips: [
+      { id: uid(), name: 'Primary', hex: '#7C8CFF' },
+      { id: uid(), name: 'Accent',  hex: '#FF7A9C' },
+      { id: uid(), name: 'Surface', hex: '#1F2026' }
+    ]}]};
+  }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e) {} };
+  const cur = () => state.projects.find(p => p.id === state.current) || state.projects[0];
+
+  const normHex = v => {
+    v = String(v).trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(v)) v = v.split('').map(c => c + c).join('');
+    return /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toUpperCase() : null;
+  };
+  const toRgb = h => [1,3,5].map(i => parseInt(h.slice(i, i+2), 16));
+  const lum = ([r,g,b]) => {
+    const f = c => { c/=255; return c <= .03928 ? c/12.92 : Math.pow((c+.055)/1.055, 2.4); };
+    return .2126*f(r) + .7152*f(g) + .0722*f(b);
+  };
+  const textOn = rgb => lum(rgb) > 0.179 ? '#111' : '#fff';
+  const rgbStr = h => { const [r,g,b] = toRgb(h); return `rgb(${r}, ${g}, ${b})`; };
+
+  let tT;
+  const toast = msg => {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(tT); tT = setTimeout(() => t.classList.remove('show'), 1200);
+  };
+  const copy = async text => {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta);
+      ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    toast(text + ' 복사됨');
+  };
+
+  let hex = '#7C8CFF';
+  function setColor(h, fromText) {
+    const n = normHex(h); if (!n) return;
+    hex = n;
+    $('picker').value = n.toLowerCase();
+    if (!fromText) $('hexIn').value = n;
+    const rgb = toRgb(n);
+    const sw = $('swatch');
+    sw.style.background = n; sw.style.color = textOn(rgb);
+    $('swHex').textContent = n; $('swRgb').textContent = rgbStr(n);
+  }
+
+  function renderProjects() {
+    const sel = $('projSel');
+    sel.innerHTML = '';
+    state.projects.forEach(p => {
+      const o = document.createElement('div');
+      o.className = 'pitem' + (p.id === state.current ? ' on' : '');
+      o.innerHTML = '<span class="n"></span><span class="k"></span>';
+      o.querySelector('.n').textContent = p.name;
+      o.querySelector('.k').textContent = p.chips.length + '개';
+      o.addEventListener('click', () => {
+        state.current = p.id; save(); renderProjects(); renderChips();
+      });
+      sel.appendChild(o);
+    });
+    for (let i = state.projects.length; i < 4; i++) {
+      const o = document.createElement('div');
+      o.className = 'pitem empty-slot';
+      o.innerHTML = '<span class="n">— 비어 있음</span>';
+      sel.appendChild(o);
+    }
+    const on = sel.querySelector('.pitem.on');
+    if (on) {
+      const r = on.getBoundingClientRect(), b = sel.getBoundingClientRect();
+      if (r.bottom > b.bottom) sel.scrollTop += r.bottom - b.bottom;
+    }
+  }
+
+  function renderChips() {
+    const p = cur(), box = $('chips'); box.innerHTML = '';
+    $('chipTitle').textContent = p.name;
+    $('count').textContent = p.chips.length + '개';
+    if (!p.chips.length) { box.innerHTML = '<div class="empty" style="grid-column:1/-1">칩이 없습니다. 색을 고르고 “컬러 칩 추가”를 눌러보세요.</div>'; return; }
+    p.chips.forEach(c => {
+      const el = document.createElement('div'); el.className = 'chip'; el.title = (c.name || c.hex) + ' · 클릭하여 불러오기';
+      el.innerHTML = '<i class="dot"></i><span class="nm"></span><button class="x" title="삭제">✕</button>';
+      el.querySelector('.dot').style.background = c.hex;
+      el.querySelector('.nm').textContent = c.name || c.hex;
+      el.addEventListener('click', e => { if (e.target.closest('.x')) return; setColor(c.hex); });
+      el.querySelector('.x').addEventListener('click', () => {
+        p.chips = p.chips.filter(x => x.id !== c.id); save(); renderProjects(); renderChips();
+      });
+      box.appendChild(el);
+    });
+  }
+
+  $('chips').addEventListener('wheel', e => {
+    const box = e.currentTarget;
+    if (box.scrollWidth <= box.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    box.scrollLeft += e.deltaY;
+  }, { passive: false });
+
+  $('picker').addEventListener('input', e => setColor(e.target.value));
+  $('hexIn').addEventListener('input', e => { if (normHex(e.target.value)) setColor(e.target.value, true); });
+  $('hexIn').addEventListener('blur', e => { e.target.value = hex; });
+  $('swHex').addEventListener('dblclick', () => copy(hex));
+
+  $('addChip').addEventListener('click', () => {
+    const p = cur();
+    p.chips.push({ id: uid(), name: $('nameIn').value.trim(), hex });
+    $('nameIn').value = ''; save(); renderProjects(); renderChips();
+    $('chips').scrollLeft = $('chips').scrollWidth;
+  });
+  $('nameIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('addChip').click(); });
+
+  /* ---- 프로젝트 바 (하단, 인라인 편집) ---- */
+  let mode = null;      // null | 'add' | 'rename'
+  let delArmed = false, delT;
+  const normalEls = ['projSel', 'projAdd', 'projRen', 'projDel'];
+  const editEls = ['projEdit', 'projOk', 'projCancel'];
+  function setMode(m) {
+    mode = m;
+    normalEls.forEach(i => $(i).classList.toggle('hidden', !!m));
+    editEls.forEach(i => $(i).classList.toggle('hidden', !m));
+    if (m) {
+      $('projEdit').value = m === 'rename' ? cur().name : '';
+      $('projEdit').placeholder = m === 'add' ? '새 프로젝트 이름' : '프로젝트 이름';
+      $('projEdit').focus(); $('projEdit').select();
+    }
+  }
+  function commit() {
+    const name = $('projEdit').value.trim();
+    if (!name) { toast('이름을 입력하세요'); $('projEdit').focus(); return; }
+    if (mode === 'add') {
+      const p = { id: uid(), name, chips: [] };
+      state.projects.push(p); state.current = p.id;
+    } else if (mode === 'rename') {
+      cur().name = name;
+    }
+    save(); setMode(null); renderProjects(); renderChips();
+  }
+  $('projAdd').addEventListener('click', () => setMode('add'));
+  $('projRen').addEventListener('click', () => setMode('rename'));
+  $('projOk').addEventListener('click', commit);
+  $('projCancel').addEventListener('click', () => setMode(null));
+  $('projEdit').addEventListener('keydown', e => {
+    if (e.key === 'Enter') commit();
+    else if (e.key === 'Escape') setMode(null);
+  });
+  $('projSel').addEventListener('change', e => { state.current = e.target.value; save(); renderChips(); });
+
+  const resetDel = () => { delArmed = false; $('projDel').classList.remove('armed'); $('projDel').textContent = '🗑'; };
+  $('projDel').addEventListener('click', () => {
+    if (state.projects.length <= 1) { toast('마지막 프로젝트는 삭제할 수 없어요'); return; }
+    if (!delArmed) {
+      delArmed = true; $('projDel').classList.add('armed'); $('projDel').textContent = '삭제?';
+      clearTimeout(delT); delT = setTimeout(resetDel, 2500); return;
+    }
+    clearTimeout(delT); resetDel();
+    const p = cur();
+    state.projects = state.projects.filter(x => x.id !== p.id); state.current = state.projects[0].id;
+    save(); renderProjects(); renderChips();
+  });
+
+  setColor(hex); renderProjects(); renderChips(); save();
+})();
+</script>
+<script>
+(() => {
+  const KEY = 'colorSwatchWidget.v1';
+  const $ = id => document.getElementById(id);
+  const say = msg => {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 1500);
+  };
+  $('expBtn').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([localStorage.getItem(KEY) || ''], { type: 'application/json' }));
+    a.download = 'color-swatch-backup.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  let armed = false, timer;
+  const reset = () => { armed = false; $('impBtn').classList.remove('armed'); $('impBtn').textContent = '가져오기'; };
+  $('impBtn').addEventListener('click', () => {
+    if (!armed) {
+      armed = true; $('impBtn').classList.add('armed'); $('impBtn').textContent = '현재 목록을 덮어쓸까요?';
+      timer = setTimeout(reset, 3000); return;
+    }
+    clearTimeout(timer); reset(); $('impFile').click();
+  });
+  $('impFile').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    try {
+      const d = JSON.parse(await file.text());
+      const ok = d && Array.isArray(d.projects) && d.projects.length && d.projects.every(p =>
+        p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.chips) &&
+        p.chips.every(c => c && /^#[0-9a-f]{6}$/i.test(c.hex)));
+      if (!ok) throw new Error('format');
+      localStorage.setItem(KEY, JSON.stringify(d));
+      location.reload();
+    } catch (err) { say('가져올 수 없는 파일입니다'); }
+  });
+})();
+</script>
+<script>
+(async () => {
+  const $ = id => document.getElementById(id);
+  const show = st => {
+    $('pinBtn').classList.toggle('on', st.pinned);
+    $('pinBtn').title = st.pinned ? '고정 해제' : '항상 위에 고정';
+    $('pinBtn').textContent = st.pinned ? '📌 고정 해제' : '📌 고정';
+  };
+  $('pinBtn').addEventListener('click', async () => show(await window.widget.togglePin()));
+  $('minBtn').addEventListener('click', () => window.widget.minimize());
+  $('closeBtn').addEventListener('click', () => window.widget.close());
+  show(await window.widget.getState());
+})();
+</script>
+</body>
+</html>
