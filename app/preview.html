@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<style>
+  html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
+  #b{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:118px;height:34px;padding:0 10px;
+    background:rgba(20,21,26,.92);border:1px solid #fff;border-radius:8px;color:#fff;
+    font:600 12px "Segoe UI",sans-serif;letter-spacing:.04em}
+  #c{width:18px;height:18px;border-radius:4px;border:1px solid #fff;flex:none;background:#000}
+</style></head>
+<body><div id="b"><i id="c"></i><span id="t">#------</span></div>
+<script>
+window.picker.onColor(h => { document.getElementById('c').style.background = h; document.getElementById('t').textContent = h; });
+</script></body></html>

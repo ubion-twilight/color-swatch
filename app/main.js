@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -49,59 +49,110 @@ ipcMain.handle('pin', () => {
 ipcMain.on('minimize', () => win.minimize());
 ipcMain.on('close', () => win.close());
 
-/* ---- 화면 스포이드: 전체 화면 캡처 + 오버레이 ---- */
+/* ---- 화면 스포이드: 커서 아래 픽셀을 실시간으로 읽음 (Windows) ---- */
+const { spawn } = require('child_process');
 const HEADER_H = 40; // 앱 상단 헤더(고정/최소화/닫기) 높이
 let picking = null;
 
-async function pickColor() {
-  if (picking) return picking.promise;
-  const displays = screen.getAllDisplays();
-  const maxW = Math.max(...displays.map(d => Math.round(d.size.width * d.scaleFactor)));
-  const maxH = Math.max(...displays.map(d => Math.round(d.size.height * d.scaleFactor)));
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: maxW, height: maxH } });
+const PS_SCRIPT = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class PX {
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT p);
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc, int x, int y);
+}
+"@
+[PX]::SetProcessDPIAware() | Out-Null
+$o = [Console]::Out
+while ($true) {
+  $p = New-Object PX+PT
+  [PX]::GetCursorPos([ref]$p) | Out-Null
+  $dc = [PX]::GetDC([IntPtr]::Zero)
+  $c = [PX]::GetPixel($dc, $p.X, $p.Y)
+  [PX]::ReleaseDC([IntPtr]::Zero, $dc) | Out-Null
+  if ($c -ne 4294967295) {
+    $o.WriteLine(('#{0:X2}{1:X2}{2:X2}' -f ($c -band 255), (($c -shr 8) -band 255), (($c -shr 16) -band 255)))
+    $o.Flush()
+  }
+  Start-Sleep -Milliseconds 20
+}
+`;
 
+function pickColor() {
+  if (picking) return picking.promise;
+  if (process.platform !== 'win32') return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
-  const overlays = []; let timer;
+  const wins = []; let ps, timer, preview, last = null, buf = '', previewReady = false, shown = null;
+  const mine = () => picking && picking.promise === promise;
   const finish = hex => {
-    if (!picking) return;
-    clearInterval(timer);
-    const list = overlays.slice(); picking = null;
-    list.forEach(w => { if (!w.isDestroyed()) w.close(); });
+    if (!mine()) return;
+    picking = null; clearInterval(timer);
+    try { ps.kill(); } catch (e) {}
+    wins.forEach(w => { if (!w.isDestroyed()) w.destroy(); });
     if (win && !win.isDestroyed()) win.focus();
     resolve(hex || null);
   };
-  picking = { promise, finish };
+  picking = { promise, finish, getColor: () => last };
 
-  displays.forEach((d, i) => {
-    const src = sources.find(s => s.display_id === String(d.id)) || sources[i];
-    if (!src) return;
+  ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-EncodedCommand', Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')], { windowsHide: true });
+  ps.stdout.on('data', d => {
+    buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
+    const l = lines.map(x => x.trim()).filter(x => /^#[0-9A-F]{6}$/.test(x)).pop();
+    if (l) last = l;
+  });
+  ps.on('error', () => finish(null));
+  ps.on('exit', () => finish(null));
+
+  // 화면마다 투명 오버레이 (클릭/ESC 수신, 아래 앱으로 클릭이 새지 않게 함). 색은 오버레이를 거치지 않고 읽힘
+  screen.getAllDisplays().forEach(d => {
     const ow = new BrowserWindow({
       x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
-      frame: false, resizable: false, movable: false, skipTaskbar: true, show: false,
-      enableLargerThanScreen: true, backgroundColor: '#000000',
+      frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
+      skipTaskbar: true, show: false, backgroundColor: '#00000000',
       webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
     });
     ow.setAlwaysOnTop(true, 'screen-saver');
     ow.loadFile('picker.html');
-    ow.webContents.on('did-finish-load', () => {
-      ow.webContents.send('init', { url: src.thumbnail.toDataURL() });
-      ow.show(); ow.focus();
-    });
-    ow.on('closed', () => { const k = overlays.indexOf(ow); if (k >= 0) overlays.splice(k, 1); });
-    overlays.push(ow);
+    ow.webContents.once('did-finish-load', () => { if (!ow.isDestroyed()) { ow.show(); ow.focus(); } });
+    wins.push(ow);
   });
-  if (!overlays.length) { picking = null; return null; }
 
-  // 커서가 앱 헤더 영역에 들어오면 스포이드 해제 -> 닫기/최소화 버튼 사용 가능
+  // 커서를 따라다니는 색 미리보기 (마우스 이벤트 통과)
+  preview = new BrowserWindow({
+    width: 118, height: 34, frame: false, transparent: true, hasShadow: false, resizable: false,
+    focusable: false, skipTaskbar: true, show: false, backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
+  });
+  preview.setIgnoreMouseEvents(true);
+  preview.setAlwaysOnTop(true, 'screen-saver');
+  preview.loadFile('preview.html');
+  preview.webContents.once('did-finish-load', () => { previewReady = true; });
+  wins.push(preview);
+
   timer = setInterval(() => {
     if (!win || win.isDestroyed()) return finish(null);
     const p = screen.getCursorScreenPoint(), b = win.getBounds();
-    if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + HEADER_H) finish(null);
-  }, 30);
+    // 커서가 앱 헤더 영역에 들어오면 스포이드 해제 -> 닫기/최소화 버튼 사용 가능
+    if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + HEADER_H) return finish(null);
+    if (!previewReady || preview.isDestroyed()) return;
+    const a = screen.getDisplayNearestPoint(p).bounds;
+    let x = p.x + 18, y = p.y + 18;
+    if (x + 118 > a.x + a.width) x = p.x - 18 - 118;
+    if (y + 34 > a.y + a.height) y = p.y - 18 - 34;
+    preview.setPosition(Math.round(x), Math.round(y));
+    if (last && last !== shown) { shown = last; preview.webContents.send('color', last); }
+    if (last && !preview.isVisible()) preview.showInactive();
+  }, 25);
   return promise;
 }
 ipcMain.handle('pick-color', () => pickColor());
-ipcMain.on('picker-done', (e, hex) => { if (picking) picking.finish(typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex : null); });
+ipcMain.on('picker-done', (e, ok) => { if (picking) picking.finish(ok ? picking.getColor() : null); });
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
