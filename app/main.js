@@ -49,81 +49,47 @@ ipcMain.handle('pin', () => {
 ipcMain.on('minimize', () => win.minimize());
 ipcMain.on('close', () => win.close());
 
-/* ---- 화면 스포이드: 커서 아래 픽셀을 실시간으로 읽음 (Windows) ---- */
-const { spawn } = require('child_process');
+/* ---- 화면 스포이드: koffi로 Win32 API를 앱 안에서 직접 호출 (PowerShell 없음) ---- */
 const HEADER_H = 40; // 앱 상단 헤더(고정/최소화/닫기) 높이
-let picking = null;
+const N = 11, HALF = 5;
+let picking = null, api = null;
 
-const PS_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
-using System;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-public class Grab {
-  [StructLayout(LayoutKind.Sequential)] struct PT { public int X; public int Y; }
-  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  [DllImport("user32.dll")] static extern bool GetCursorPos(out PT p);
-  static Bitmap bmp = new Bitmap(11, 11, PixelFormat.Format32bppArgb);
-  static Graphics g = Graphics.FromImage(bmp);
-  static char[] H = "0123456789ABCDEF".ToCharArray();
-  public static void Init() { SetProcessDPIAware(); }
-  public static string Read() {
-    PT p; GetCursorPos(out p);
-    g.CopyFromScreen(p.X - 5, p.Y - 5, 0, 0, new Size(11, 11));
-    BitmapData d = bmp.LockBits(new Rectangle(0, 0, 11, 11), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-    byte[] b = new byte[d.Stride * 11];
-    Marshal.Copy(d.Scan0, b, 0, b.Length);
-    bmp.UnlockBits(d);
-    char[] o = new char[726]; int k = 0;
-    for (int y = 0; y < 11; y++) for (int x = 0; x < 11; x++) {
-      int i = y * d.Stride + x * 4;
-      byte[] c = new byte[] { b[i + 2], b[i + 1], b[i] };
-      foreach (byte v in c) { o[k++] = H[v >> 4]; o[k++] = H[v & 15]; }
-    }
-    return new string(o);
+function initNative() {
+  if (api) return api;
+  try {
+    const koffi = require('koffi');
+    const u32 = koffi.load('user32.dll'), g32 = koffi.load('gdi32.dll');
+    koffi.struct('POINT', { x: 'int32', y: 'int32' });
+    api = {
+      GetCursorPos: u32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)'),
+      GetDC: u32.func('void *__stdcall GetDC(void *h)'),
+      ReleaseDC: u32.func('int __stdcall ReleaseDC(void *h, void *dc)'),
+      GetPixel: g32.func('uint32 __stdcall GetPixel(void *dc, int x, int y)')
+    };
+    return api;
+  } catch (e) {
+    dialog.showErrorBox('스포이드 오류', 'koffi 로드 실패: ' + (e && e.message));
+    return null;
   }
 }
-"@
-[Grab]::Init()
-$o = [Console]::Out
-while ($true) { $o.WriteLine([Grab]::Read()); $o.Flush(); Start-Sleep -Milliseconds 15 }
-`;
+const h2 = v => (v < 16 ? '0' : '') + v.toString(16).toUpperCase();
 
 function pickColor() {
   if (picking) return picking.promise;
-  if (process.platform !== 'win32') return Promise.resolve(null);
+  if (process.platform !== 'win32' || !initNative()) return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
-  const wins = []; let ps, timer, preview, last = null, lastGrid = null, buf = '', previewReady = false, shown = null;
+  const wins = []; let timer, preview, last = null, shown = null, previewReady = false;
   const mine = () => picking && picking.promise === promise;
   const finish = hex => {
     if (!mine()) return;
     picking = null; clearInterval(timer);
-    try { ps.kill(); } catch (e) {}
     wins.forEach(w => { if (!w.isDestroyed()) w.destroy(); });
     if (win && !win.isDestroyed()) win.focus();
     resolve(hex || null);
   };
   picking = { promise, finish, getColor: () => last };
 
-  ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-EncodedCommand', Buffer.from(PS_SCRIPT, 'utf16le').toString('base64')], { windowsHide: true });
-  ps.stdout.on('data', d => {
-    buf += d; const lines = buf.split(/\r?\n/); buf = lines.pop();
-    const l = lines.map(x => x.trim()).filter(x => /^[0-9A-F]{726}$/.test(x)).pop();
-    if (l) { lastGrid = l; last = '#' + l.substr(360, 6); }
-    if (l && previewReady && !preview.isDestroyed() && l !== shown) { shown = l; preview.webContents.send('color', { hex: last, grid: l }); }
-  });
-  let errText = '';
-  ps.stderr.on('data', d => { errText += String(d); console.error('[picker]', String(d)); });
-  ps.on('error', () => finish(null));
-  ps.on('exit', code => {
-    if (mine() && !last) dialog.showErrorBox('스포이드 오류', 'PowerShell 종료 (code ' + code + ')\n' + (errText || '(오류 출력 없음)').slice(0, 1500));
-    finish(null);
-  });
-
-  // 화면마다 투명 오버레이 (클릭/ESC 수신, 아래 앱으로 클릭이 새지 않게 함). 색은 오버레이를 거치지 않고 읽힘
+  // 클릭/ESC를 받는 거의 투명한 오버레이
   screen.getAllDisplays().forEach(d => {
     const ow = new BrowserWindow({
       x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
@@ -131,36 +97,52 @@ function pickColor() {
       skipTaskbar: true, show: false, backgroundColor: '#00000000',
       webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
     });
+    ow.setContentProtection(true);
     ow.setAlwaysOnTop(true, 'screen-saver');
     ow.loadFile('picker.html');
     ow.webContents.once('did-finish-load', () => { if (!ow.isDestroyed()) { ow.show(); ow.focus(); } });
     wins.push(ow);
   });
 
-  // 커서를 따라다니는 색 미리보기 (마우스 이벤트 통과)
   preview = new BrowserWindow({
     width: 140, height: 166, frame: false, transparent: true, hasShadow: false, resizable: false,
     focusable: false, skipTaskbar: true, show: false, backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   preview.setIgnoreMouseEvents(true);
-  preview.setContentProtection(true); // 미리보기 창 자체가 색 읽기(화면 캡처)에 찍히지 않도록 제외
+  preview.setContentProtection(true);
   preview.setAlwaysOnTop(true, 'screen-saver');
   preview.loadFile('preview.html');
   preview.webContents.once('did-finish-load', () => { previewReady = true; });
   wins.push(preview);
 
-  timer = setInterval(() => {
+  const tick = () => {
+    if (!mine()) return;
     if (!win || win.isDestroyed()) return finish(null);
-    const p = screen.getCursorScreenPoint(), b = win.getBounds();
-    // 커서가 앱 헤더 영역에 들어오면 스포이드 해제 -> 닫기/최소화 버튼 사용 가능
-    if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + HEADER_H) return finish(null);
-    if (!previewReady || preview.isDestroyed()) return;
-    // 확대 화면(132x132)의 중심이 커서 위치에 오도록 배치 (테두리1+패딩3 + 66 = 70)
-    const x = p.x - 70, y = p.y - 70;
-    preview.setPosition(Math.round(x), Math.round(y));
-    if (last && !preview.isVisible()) preview.showInactive();
-  }, 10);
+    try {
+      const pt = {}; api.GetCursorPos(pt); // 물리 픽셀 좌표
+      const dip = screen.screenToDipPoint({ x: pt.x, y: pt.y });
+      const b = win.getBounds();
+      if (dip.x >= b.x && dip.x < b.x + b.width && dip.y >= b.y && dip.y < b.y + HEADER_H) return finish(null);
+      const dc = api.GetDC(null);
+      let grid = '';
+      for (let j = -HALF; j <= HALF; j++) for (let i = -HALF; i <= HALF; i++) {
+        const c = api.GetPixel(dc, pt.x + i, pt.y + j);
+        grid += c === 0xFFFFFFFF ? '000000' : h2(c & 255) + h2((c >>> 8) & 255) + h2((c >>> 16) & 255);
+      }
+      api.ReleaseDC(null, dc);
+      last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
+      if (previewReady && !preview.isDestroyed()) {
+        preview.setPosition(Math.round(dip.x - 70), Math.round(dip.y - 70));
+        if (grid !== shown) { shown = grid; preview.webContents.send('color', { hex: last, grid }); }
+        if (!preview.isVisible()) preview.showInactive();
+      }
+    } catch (e) {
+      dialog.showErrorBox('스포이드 오류', String(e && e.stack || e).slice(0, 1500));
+      finish(null);
+    }
+  };
+  timer = setInterval(tick, 16);
   return promise;
 }
 ipcMain.handle('pick-color', () => pickColor());
