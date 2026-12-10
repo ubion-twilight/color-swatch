@@ -73,6 +73,7 @@ function initNative() {
       CreateCompatibleBitmap: g32.func('void *__stdcall CreateCompatibleBitmap(void *dc, int w, int h)'),
       SelectObject: g32.func('void *__stdcall SelectObject(void *dc, void *o)'),
       BitBlt: g32.func('bool __stdcall BitBlt(void *d, int x, int y, int w, int h, void *s, int sx, int sy, uint32 rop)'),
+      GetPixel: g32.func('uint32 __stdcall GetPixel(void *dc, int x, int y)'),
       GetDIBits: g32.func('int __stdcall GetDIBits(void *dc, void *bmp, uint32 s, uint32 n, void *bits, _Inout_ BMIH *bi, uint32 u)')
     };
     const sdc = a.GetDC(null);
@@ -108,7 +109,6 @@ function ensureWins() {
       frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
       skipTaskbar: true, show: false, backgroundColor: '#00000000', webPreferences: wp
     });
-    ow.setContentProtection(true);
     ow.setAlwaysOnTop(true, 'screen-saver');
     ow.loadFile('picker.html');
     return ow;
@@ -159,14 +159,22 @@ function pickColor() {
       if (dip.x >= b.x && dip.x < b.x + b.width && dip.y >= b.y && dip.y < b.y + HEADER_H) return finish(null, 'header');
       // 11x11 영역을 BitBlt 한 번 + GetDIBits 한 번으로 읽음
       const sdc = api.GetDC(null);
-      api.BitBlt(api.mdc, 0, 0, N, N, sdc, pt.x - HALF, pt.y - HALF, 0x00CC0020);
-      api.ReleaseDC(null, sdc);
+      const okBlt = api.BitBlt(api.mdc, 0, 0, N, N, sdc, pt.x - HALF, pt.y - HALF, 0x40CC0020);
       api.SelectObject(api.mdc, api.old);
       api.GetDIBits(api.mdc, api.hbm, 0, N, api.buf, api.bi, 0);
       api.SelectObject(api.mdc, api.hbm);
       const u = api.buf; let grid = '';
       for (let k = 0; k < N * N; k++) { const o = k * 4; grid += h2(u[o + 2]) + h2(u[o + 1]) + h2(u[o]); }
-      if (cnt < 5) { cnt++; dlog('tick#' + cnt + ' ms=' + (Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2) + ' pt=' + pt.x + ',' + pt.y + ' center=' + grid.substr((N * HALF + HALF) * 6, 6)); }
+      let src = 'blt';
+      if (!okBlt || /^0+$/.test(grid)) {   // BitBlt가 검은색만 돌려주면 GetPixel로 대체
+        grid = ''; src = 'getpixel';
+        for (let j = -HALF; j <= HALF; j++) for (let i = -HALF; i <= HALF; i++) {
+          const c = api.GetPixel(sdc, pt.x + i, pt.y + j);
+          grid += c === 0xFFFFFFFF ? '000000' : h2(c & 255) + h2((c >>> 8) & 255) + h2((c >>> 16) & 255);
+        }
+      }
+      api.ReleaseDC(null, sdc);
+      if (cnt < 5) { cnt++; dlog('tick#' + cnt + ' ms=' + (Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2) + ' pt=' + pt.x + ',' + pt.y + ' src=' + src + ' blt=' + okBlt + ' center=' + grid.substr((N * HALF + HALF) * 6, 6)); }
       last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
       if (P.ready && !P.preview.isDestroyed()) {
         const pos = Math.round(dip.x - 70) + ',' + Math.round(dip.y - 70);
