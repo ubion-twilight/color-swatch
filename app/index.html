@@ -107,6 +107,14 @@
   .bar #pinBtn.on{background:var(--bg);border-color:var(--line);color:var(--text);font-weight:400}
   .bar #pinBtn.on:hover{border-color:var(--accent);color:#fff}
   #addChip{white-space:nowrap}
+  .tools{display:flex;gap:6px;margin-top:10px}
+  .tools button{flex:1}
+  .imgcard canvas{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--line);cursor:crosshair;background:#000}
+  .imgbox{max-height:260px;overflow:auto;border-radius:8px}
+  .imginfo{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .imginfo i{width:16px;height:16px;border-radius:4px;border:1px solid var(--line);flex:none}
+  .imginfo span{flex:1}
+  .dragover{outline:2px dashed var(--accent);outline-offset:-4px}
 </style>
 </head>
 <body>
@@ -132,6 +140,16 @@
         </div>
       </div>
     </div>
+    <div class="tools">
+      <button id="eyeBtn" title="화면 어디서든 색 추출 (브라우저, 다른 앱 포함)">💧 화면 스포이드</button>
+      <button id="imgBtn" title="이미지 열기 · 드래그/붙여넣기(Ctrl+V)도 가능">🖼 이미지 열기</button>
+      <input type="file" id="imgFile" accept="image/*" class="hidden">
+    </div>
+  </div>
+
+  <div class="card imgcard hidden" id="imgCard">
+    <div class="imgbox"><canvas id="imgCv"></canvas></div>
+    <div class="imginfo"><i id="imgDot"></i><span id="imgTxt">이미지를 클릭하면 색이 선택됩니다</span><button id="imgClose" title="이미지 닫기">✕</button></div>
   </div>
 
   <div class="swatch" id="swatch">
@@ -374,6 +392,69 @@
       location.reload();
     } catch (err) { say('가져올 수 없는 파일입니다'); }
   });
+})();
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const say = msg => {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 1500);
+  };
+  const setHex = h => { const i = $('hexIn'); i.value = h; i.dispatchEvent(new Event('input')); };
+  const toHex = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+  /* 화면 스포이드 (메인 프로세스가 화면을 캡처해 오버레이로 선택) */
+  let picking = false;
+  $('eyeBtn').addEventListener('click', async () => {
+    if (picking) return; picking = true;
+    try {
+      const hex = await window.widget.pickColor();
+      if (hex) { setHex(hex); say(hex + ' 선택됨'); }
+    } catch (e) { say('스포이드를 사용할 수 없어요'); }
+    picking = false;
+  });
+
+  /* 이미지에서 색 추출 */
+  const cv = $('imgCv'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  const pixel = e => {
+    const r = cv.getBoundingClientRect();
+    const x = Math.min(cv.width - 1, Math.max(0, Math.floor((e.clientX - r.left) * cv.width / r.width)));
+    const y = Math.min(cv.height - 1, Math.max(0, Math.floor((e.clientY - r.top) * cv.height / r.height)));
+    const [R, G, B, A] = ctx.getImageData(x, y, 1, 1).data;
+    return A === 0 ? null : toHex(R, G, B);
+  };
+  function loadImage(file) {
+    if (!file || !file.type.startsWith('image/')) { say('이미지 파일이 아닙니다'); return; }
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+      ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      $('imgCard').classList.remove('hidden');
+      $('imgTxt').textContent = '이미지를 클릭하면 색이 선택됩니다';
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); say('이미지를 불러올 수 없어요'); };
+    img.src = url;
+  }
+  $('imgBtn').addEventListener('click', () => $('imgFile').click());
+  $('imgFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; loadImage(f); });
+  $('imgClose').addEventListener('click', () => $('imgCard').classList.add('hidden'));
+  cv.addEventListener('mousemove', e => {
+    const h = pixel(e); if (!h) return;
+    $('imgDot').style.background = h; $('imgTxt').textContent = h + ' · 클릭하여 선택';
+  });
+  cv.addEventListener('click', e => {
+    const h = pixel(e); if (!h) { say('투명한 영역입니다'); return; }
+    setHex(h); say(h + ' 선택됨');
+  });
+  document.addEventListener('paste', e => {
+    const it = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+    if (it) { loadImage(it.getAsFile()); e.preventDefault(); }
+  });
+  ['dragover', 'dragenter'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.remove('dragover'); }));
+  document.addEventListener('drop', e => loadImage(e.dataTransfer.files[0]));
 })();
 </script>
 <script>

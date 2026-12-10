@@ -18,6 +18,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "picker.html",
+      "picker-preload.js",
       "index.html",
       "package.json",
       "icons/color-swatch.ico"

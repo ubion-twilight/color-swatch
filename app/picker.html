@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:crosshair;user-select:none}
+  #cv{position:fixed;inset:0;width:100vw;height:100vh}
+  #loupe{position:fixed;width:121px;pointer-events:none;display:none;border:2px solid #fff;border-radius:8px;
+    box-shadow:0 2px 10px rgba(0,0,0,.6);background:#111;font:12px "Segoe UI",sans-serif;color:#fff;overflow:hidden}
+  #lc{display:block;width:121px;height:121px}
+  #lt{padding:4px 0;text-align:center;font-weight:600;letter-spacing:.04em}
+  #tip{position:fixed;top:10px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;
+    font:12px "Malgun Gothic","Segoe UI",sans-serif;padding:6px 12px;border-radius:14px;pointer-events:none}
+</style></head>
+<body>
+<canvas id="cv"></canvas>
+<div id="loupe"><canvas id="lc" width="121" height="121"></canvas><div id="lt"></div></div>
+<div id="tip">클릭: 색 선택 · ESC/우클릭: 취소 · 앱 상단 헤더로 이동: 취소</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d', { willReadFrequently: true });
+const loupe = document.getElementById('loupe'), lc = document.getElementById('lc'), lctx = lc.getContext('2d');
+const lt = document.getElementById('lt');
+const hx = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+const at = e => {
+  const x = Math.min(cv.width - 1, Math.max(0, Math.floor(e.clientX * cv.width / innerWidth)));
+  const y = Math.min(cv.height - 1, Math.max(0, Math.floor(e.clientY * cv.height / innerHeight)));
+  const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
+  return { x, y, hex: hx(r, g, b) };
+};
+window.picker.onInit(({ url }) => {
+  const img = new Image();
+  img.onload = () => { cv.width = img.width; cv.height = img.height; ctx.drawImage(img, 0, 0); };
+  img.src = url;
+});
+document.addEventListener('mousemove', e => {
+  if (!cv.width) return;
+  const p = at(e);
+  lctx.imageSmoothingEnabled = false;
+  lctx.clearRect(0, 0, 121, 121);
+  lctx.drawImage(cv, p.x - 5, p.y - 5, 11, 11, 0, 0, 121, 121);
+  lctx.strokeStyle = '#fff'; lctx.lineWidth = 2; lctx.strokeRect(55, 55, 11, 11);
+  lctx.strokeStyle = '#000'; lctx.lineWidth = 1; lctx.strokeRect(54, 54, 13, 13);
+  lt.textContent = p.hex;
+  let lx = e.clientX + 22, ly = e.clientY + 22;
+  if (lx + 125 > innerWidth) lx = e.clientX - 147;
+  if (ly + 155 > innerHeight) ly = e.clientY - 177;
+  loupe.style.left = lx + 'px'; loupe.style.top = ly + 'px'; loupe.style.display = 'block';
+});
+document.addEventListener('click', e => { if (cv.width) window.picker.done(at(e).hex); });
+document.addEventListener('contextmenu', e => { e.preventDefault(); window.picker.done(null); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') window.picker.done(null); });
+</script>
+</body></html>
