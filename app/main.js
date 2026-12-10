@@ -63,13 +63,28 @@ function initNative() {
     const koffi = require('koffi');
     const u32 = koffi.load('user32.dll'), g32 = koffi.load('gdi32.dll');
     koffi.struct('POINT', { x: 'int32', y: 'int32' });
-    api = {
+    koffi.struct('BMIH', { biSize: 'uint32', biWidth: 'int32', biHeight: 'int32', biPlanes: 'uint16', biBitCount: 'uint16',
+      biCompression: 'uint32', biSizeImage: 'uint32', biXPelsPerMeter: 'int32', biYPelsPerMeter: 'int32', biClrUsed: 'uint32', biClrImportant: 'uint32' });
+    const a = {
       GetCursorPos: u32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)'),
       GetDC: u32.func('void *__stdcall GetDC(void *h)'),
       ReleaseDC: u32.func('int __stdcall ReleaseDC(void *h, void *dc)'),
-      GetPixel: g32.func('uint32 __stdcall GetPixel(void *dc, int x, int y)')
+      CreateCompatibleDC: g32.func('void *__stdcall CreateCompatibleDC(void *dc)'),
+      CreateCompatibleBitmap: g32.func('void *__stdcall CreateCompatibleBitmap(void *dc, int w, int h)'),
+      SelectObject: g32.func('void *__stdcall SelectObject(void *dc, void *o)'),
+      BitBlt: g32.func('bool __stdcall BitBlt(void *d, int x, int y, int w, int h, void *s, int sx, int sy, uint32 rop)'),
+      GetDIBits: g32.func('int __stdcall GetDIBits(void *dc, void *bmp, uint32 s, uint32 n, void *bits, _Inout_ BMIH *bi, uint32 u)')
     };
-    dlog('koffi OK');
+    const sdc = a.GetDC(null);
+    a.mdc = a.CreateCompatibleDC(sdc);
+    a.hbm = a.CreateCompatibleBitmap(sdc, N, N);
+    a.old = a.SelectObject(a.mdc, a.hbm);
+    a.ReleaseDC(null, sdc);
+    a.buf = Buffer.alloc(N * N * 4);
+    a.bi = { biSize: 40, biWidth: N, biHeight: -N, biPlanes: 1, biBitCount: 32, biCompression: 0, biSizeImage: 0,
+      biXPelsPerMeter: 0, biYPelsPerMeter: 0, biClrUsed: 0, biClrImportant: 0 };
+    api = a;
+    dlog('koffi OK (BitBlt)');
     return api;
   } catch (e) {
     dlog('koffi FAIL: ' + (e && e.stack || e));
@@ -79,88 +94,102 @@ function initNative() {
 }
 const h2 = v => (v < 16 ? '0' : '') + v.toString(16).toUpperCase();
 
+let pool = null;
+// 오버레이/미리보기 창은 미리 만들어 두고 재사용 (창 생성에 ~2초 걸려 끊기던 문제 방지)
+function ensureWins() {
+  const ds = screen.getAllDisplays();
+  if (pool && pool.overlays.length === ds.length && !pool.preview.isDestroyed() && pool.overlays.every(w => !w.isDestroyed())) return pool;
+  if (pool) [...pool.overlays, pool.preview].forEach(w => { if (!w.isDestroyed()) w.destroy(); });
+  const t0 = Date.now();
+  const wp = { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false };
+  const overlays = ds.map(d => {
+    const ow = new BrowserWindow({
+      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+      frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
+      skipTaskbar: true, show: false, backgroundColor: '#00000000', webPreferences: wp
+    });
+    ow.setContentProtection(true);
+    ow.setAlwaysOnTop(true, 'screen-saver');
+    ow.loadFile('picker.html');
+    return ow;
+  });
+  const preview = new BrowserWindow({
+    width: 140, height: 166, frame: false, transparent: true, hasShadow: false, resizable: false,
+    focusable: false, skipTaskbar: true, show: false, backgroundColor: '#00000000', webPreferences: wp
+  });
+  preview.setIgnoreMouseEvents(true);
+  preview.setContentProtection(true);
+  preview.setAlwaysOnTop(true, 'screen-saver');
+  const p = { overlays, preview, ready: false };
+  preview.webContents.once('did-finish-load', () => { p.ready = true; dlog('preview loaded'); });
+  preview.loadFile('preview.html');
+  pool = p;
+  dlog('windows built in ' + (Date.now() - t0) + 'ms');
+  return p;
+}
+
 function pickColor() {
   dlog('pickColor called, platform=' + process.platform + ', picking=' + !!picking);
   if (picking) return picking.promise;
   if (process.platform !== 'win32' || !initNative()) return Promise.resolve(null);
   let resolve; const promise = new Promise(r => { resolve = r; });
-  const wins = []; let timer, preview, last = null, shown = null, previewReady = false;
+  const P = ensureWins(), ds = screen.getAllDisplays();
+  let timer, last = null, shown = null, lastPos = '', cnt = 0;
   const mine = () => picking && picking.promise === promise;
-  const finish = hex => {
-    dlog('finish ' + hex);
+  const finish = (hex, why) => {
+    dlog('finish ' + hex + ' (' + (why || '') + ')');
     if (!mine()) return;
-    picking = null; clearInterval(timer);
-    wins.forEach(w => { if (!w.isDestroyed()) w.destroy(); });
+    picking = null; clearTimeout(timer);
+    P.overlays.forEach(w => { if (!w.isDestroyed()) w.hide(); });
+    if (!P.preview.isDestroyed()) P.preview.hide();
     if (win && !win.isDestroyed()) win.focus();
     resolve(hex || null);
   };
-  dlog('start overlays=' + screen.getAllDisplays().length);
-  picking = { promise, finish, getColor: () => last };
-
-  // 클릭/ESC를 받는 거의 투명한 오버레이
-  screen.getAllDisplays().forEach(d => {
-    const ow = new BrowserWindow({
-      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
-      frame: false, transparent: true, hasShadow: false, resizable: false, movable: false,
-      skipTaskbar: true, show: false, backgroundColor: '#00000000',
-      webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
-    });
-    ow.setContentProtection(true);
-    ow.setAlwaysOnTop(true, 'screen-saver');
-    ow.webContents.on('did-fail-load', (e, c, d) => dlog('overlay load fail ' + c + ' ' + d));
-    ow.webContents.on('console-message', (e, l, m) => dlog('overlay console: ' + m));
-    ow.loadFile('picker.html');
-    ow.webContents.once('did-finish-load', () => { dlog('overlay loaded'); if (!ow.isDestroyed()) { ow.show(); ow.focus(); } });
-    wins.push(ow);
-  });
-
-  preview = new BrowserWindow({
-    width: 140, height: 166, frame: false, transparent: true, hasShadow: false, resizable: false,
-    focusable: false, skipTaskbar: true, show: false, backgroundColor: '#00000000',
-    webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
-  });
-  preview.setIgnoreMouseEvents(true);
-  preview.setContentProtection(true);
-  preview.setAlwaysOnTop(true, 'screen-saver');
-  preview.webContents.on('did-fail-load', (e, c, d) => dlog('preview load fail ' + c + ' ' + d));
-  preview.webContents.on('console-message', (e, l, m) => dlog('preview console: ' + m));
-  preview.loadFile('preview.html');
-  preview.webContents.once('did-finish-load', () => { previewReady = true; dlog('preview loaded'); });
-  wins.push(preview);
+  picking = { promise, finish: h => finish(h, 'overlay'), getColor: () => last };
+  P.overlays.forEach((ow, i) => { if (ds[i]) ow.setBounds(ds[i].bounds); ow.show(); });
+  P.overlays[P.overlays.length - 1].focus();
 
   const tick = () => {
-    if (!mine()) return;
-    if (!win || win.isDestroyed()) return finish(null);
+    if (!win || win.isDestroyed()) return finish(null, 'no-win');
     try {
+      const t0 = process.hrtime.bigint();
       const pt = {}; api.GetCursorPos(pt); // 물리 픽셀 좌표
       const dip = screen.screenToDipPoint({ x: pt.x, y: pt.y });
       const b = win.getBounds();
-      if (dip.x >= b.x && dip.x < b.x + b.width && dip.y >= b.y && dip.y < b.y + HEADER_H) return finish(null);
-      const dc = api.GetDC(null);
-      let grid = '';
-      for (let j = -HALF; j <= HALF; j++) for (let i = -HALF; i <= HALF; i++) {
-        const c = api.GetPixel(dc, pt.x + i, pt.y + j);
-        grid += c === 0xFFFFFFFF ? '000000' : h2(c & 255) + h2((c >>> 8) & 255) + h2((c >>> 16) & 255);
-      }
-      api.ReleaseDC(null, dc);
-      if (!tick.n) { tick.n = 1; dlog('first tick pt=' + pt.x + ',' + pt.y + ' grid=' + grid.slice(0, 12)); }
+      if (dip.x >= b.x && dip.x < b.x + b.width && dip.y >= b.y && dip.y < b.y + HEADER_H) return finish(null, 'header');
+      // 11x11 영역을 BitBlt 한 번 + GetDIBits 한 번으로 읽음
+      const sdc = api.GetDC(null);
+      api.BitBlt(api.mdc, 0, 0, N, N, sdc, pt.x - HALF, pt.y - HALF, 0x00CC0020);
+      api.ReleaseDC(null, sdc);
+      api.SelectObject(api.mdc, api.old);
+      api.GetDIBits(api.mdc, api.hbm, 0, N, api.buf, api.bi, 0);
+      api.SelectObject(api.mdc, api.hbm);
+      const u = api.buf; let grid = '';
+      for (let k = 0; k < N * N; k++) { const o = k * 4; grid += h2(u[o + 2]) + h2(u[o + 1]) + h2(u[o]); }
+      if (cnt < 5) { cnt++; dlog('tick#' + cnt + ' ms=' + (Number(process.hrtime.bigint() - t0) / 1e6).toFixed(2) + ' pt=' + pt.x + ',' + pt.y + ' center=' + grid.substr((N * HALF + HALF) * 6, 6)); }
       last = '#' + grid.substr((N * HALF + HALF) * 6, 6);
-      if (previewReady && !preview.isDestroyed()) {
-        preview.setPosition(Math.round(dip.x - 70), Math.round(dip.y - 70));
-        if (grid !== shown) { shown = grid; preview.webContents.send('color', { hex: last, grid }); }
-        if (!preview.isVisible()) preview.showInactive();
+      if (P.ready && !P.preview.isDestroyed()) {
+        const pos = Math.round(dip.x - 70) + ',' + Math.round(dip.y - 70);
+        if (pos !== lastPos) { lastPos = pos; P.preview.setPosition(Math.round(dip.x - 70), Math.round(dip.y - 70)); }
+        if (grid !== shown) { shown = grid; P.preview.webContents.send('color', { hex: last, grid }); }
+        if (!P.preview.isVisible()) P.preview.showInactive();
       }
     } catch (e) {
       dlog('tick error: ' + (e && e.stack || e));
       dialog.showErrorBox('스포이드 오류', String(e && e.stack || e).slice(0, 1500));
-      finish(null);
+      finish(null, 'error');
     }
   };
-  timer = setInterval(tick, 16);
+  const loop = () => { if (!mine()) return; tick(); if (mine()) timer = setTimeout(loop, 8); };
+  timer = setTimeout(loop, 0);
   return promise;
 }
 ipcMain.handle('pick-color', () => { dlog('ipc pick-color'); return pickColor(); });
-ipcMain.on('picker-done', (e, ok) => { if (picking) picking.finish(ok ? picking.getColor() : null); });
+ipcMain.on('picker-done', (e, ok) => { dlog('picker-done ok=' + ok); if (picking) picking.finish(ok ? picking.getColor() : null); });
+app.whenReady().then(() => setTimeout(() => {
+  if (process.platform !== 'win32') return;
+  try { if (initNative()) ensureWins(); } catch (e) { dlog('prewarm fail: ' + (e && e.stack || e)); }
+}, 1200));
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
