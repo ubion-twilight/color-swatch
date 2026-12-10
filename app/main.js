@@ -131,6 +131,7 @@ function pickColor() {
     webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false }
   });
   preview.setIgnoreMouseEvents(true);
+  preview.setContentProtection(true); // 미리보기 창 자체가 색 읽기(화면 캡처)에 찍히지 않도록 제외
   preview.setAlwaysOnTop(true, 'screen-saver');
   preview.loadFile('preview.html');
   preview.webContents.once('did-finish-load', () => { previewReady = true; });
@@ -142,10 +143,8 @@ function pickColor() {
     // 커서가 앱 헤더 영역에 들어오면 스포이드 해제 -> 닫기/최소화 버튼 사용 가능
     if (p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + HEADER_H) return finish(null);
     if (!previewReady || preview.isDestroyed()) return;
-    const a = screen.getDisplayNearestPoint(p).bounds;
-    let x = p.x + 18, y = p.y + 18;
-    if (x + 140 > a.x + a.width) x = p.x - 18 - 140;
-    if (y + 166 > a.y + a.height) y = p.y - 18 - 166;
+    // 확대 화면(132x132)의 중심이 커서 위치에 오도록 배치 (테두리1+패딩3 + 66 = 70)
+    const x = p.x - 70, y = p.y - 70;
     preview.setPosition(Math.round(x), Math.round(y));
     if (lastGrid && lastGrid !== shown) { shown = lastGrid; preview.webContents.send('color', { hex: last, grid: lastGrid }); }
     if (last && !preview.isVisible()) preview.showInactive();
