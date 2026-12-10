@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -115,9 +115,13 @@ function pickColor() {
     if (l) { lastGrid = l; last = '#' + l.substr(360, 6); }
     if (l && previewReady && !preview.isDestroyed() && l !== shown) { shown = l; preview.webContents.send('color', { hex: last, grid: l }); }
   });
-  ps.stderr.on('data', d => console.error('[picker]', String(d)));
+  let errText = '';
+  ps.stderr.on('data', d => { errText += String(d); console.error('[picker]', String(d)); });
   ps.on('error', () => finish(null));
-  ps.on('exit', () => finish(null));
+  ps.on('exit', code => {
+    if (mine() && !last) dialog.showErrorBox('스포이드 오류', 'PowerShell 종료 (code ' + code + ')\n' + (errText || '(오류 출력 없음)').slice(0, 1500));
+    finish(null);
+  });
 
   // 화면마다 투명 오버레이 (클릭/ESC 수신, 아래 앱으로 클릭이 새지 않게 함). 색은 오버레이를 거치지 않고 읽힘
   screen.getAllDisplays().forEach(d => {
