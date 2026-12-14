@@ -70,6 +70,7 @@
     gap:2px;border:1px solid var(--line);transition:background .15s
   }
   .swatch .hex{font-size:26px;font-weight:700;letter-spacing:.06em;font-variant-numeric:tabular-nums;cursor:pointer}
+  .swatch .cname{max-width:90%;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .swatch .sub{font-size:14.3px;opacity:.85;font-variant-numeric:tabular-nums}
   .chips{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding-bottom:4px}
   .chip{
@@ -85,6 +86,13 @@
     line-height:16px;border:none;background:rgba(0,0,0,.6);color:#fff;visibility:hidden
   }
   .chip:hover .x{visibility:visible}
+  .chip .e{
+    position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;padding:0;font-size:11px;
+    line-height:16px;border:none;background:rgba(0,0,0,.6);color:#fff;visibility:hidden
+  }
+  .chip:hover .e{visibility:visible}
+  .chip .ren{width:100%;padding:0 2px;font-size:11px;text-align:center;border-radius:4px;border-color:var(--accent);user-select:text}
+  .chip.dragging{opacity:.4;border:1px dashed var(--accent)}
   .chips .empty{flex:1}
   .empty{color:var(--muted);font-size:12px;text-align:center;padding:14px 0}
   .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
@@ -153,6 +161,7 @@
   </div>
 
   <div class="swatch" id="swatch">
+    <div class="cname hidden" id="swName"></div>
     <div class="hex" id="swHex" title="더블클릭하여 HEX 복사">#7C8CFF</div>
     <div class="sub" id="swRgb"></div>
   </div>
@@ -227,9 +236,17 @@
   };
 
   let hex = '#7C8CFF';
-  function setColor(h, fromText) {
+  let shownChip = null; // 미리보기에 이름을 표시 중인 칩
+  function showSwatchName() {
+    const name = (shownChip && shownChip.name) || '';
+    $('swName').textContent = name;
+    $('swName').title = name;
+    $('swName').classList.toggle('hidden', !name);
+  }
+  function setColor(h, fromText, chip) {
     const n = normHex(h); if (!n) return;
     hex = n;
+    shownChip = chip || null; showSwatchName();
     $('picker').value = n.toLowerCase();
     if (!fromText) $('hexIn').value = n;
     const rgb = toRgb(n);
@@ -271,17 +288,83 @@
     $('count').textContent = p.chips.length + '개';
     if (!p.chips.length) { box.innerHTML = '<div class="empty" style="grid-column:1/-1">칩이 없습니다. 색을 고르고 “컬러 칩 추가”를 눌러보세요.</div>'; return; }
     p.chips.forEach(c => {
-      const el = document.createElement('div'); el.className = 'chip'; el.title = (c.name || c.hex) + ' · 클릭하여 불러오기';
-      el.innerHTML = '<i class="dot"></i><span class="nm"></span><button class="x" title="삭제">✕</button>';
+      const el = document.createElement('div'); el.className = 'chip'; el.draggable = true;
+      el.chip = c;
+      el.innerHTML = '<i class="dot"></i><span class="nm"></span><button class="e" title="이름 수정">✎</button><button class="x" title="삭제">✕</button>';
       el.querySelector('.dot').style.background = c.hex;
-      el.querySelector('.nm').textContent = c.name || c.hex;
-      el.addEventListener('click', e => { if (e.target.closest('.x')) return; setColor(c.hex); });
+      showChipName(el);
+      el.addEventListener('click', e => { if (e.target.closest('.x, .e, input')) return; setColor(c.hex, false, c); });
+      el.querySelector('.nm').addEventListener('dblclick', () => renameChip(el));
+      el.querySelector('.e').addEventListener('click', () => renameChip(el));
       el.querySelector('.x').addEventListener('click', () => {
-        p.chips = p.chips.filter(x => x.id !== c.id); save(); renderProjects(); renderChips();
+        p.chips = p.chips.filter(x => x.id !== c.id);
+        if (shownChip === c) { shownChip = null; showSwatchName(); } save(); renderProjects(); renderChips();
+      });
+      el.addEventListener('dragstart', e => {
+        dragEl = el;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', c.hex);
+        el.classList.add('dragging');
+      });
+      el.addEventListener('dragend', e => {
+        dragEl = null;
+        el.classList.remove('dragging');
+        // Esc 또는 목록 밖에 놓으면 원래 순서로 되돌림
+        if (e.dataTransfer.dropEffect === 'none') { renderChips(); return; }
+        p.chips = [...box.querySelectorAll('.chip')].map(x => x.chip);
+        save();
       });
       box.appendChild(el);
     });
   }
+
+  /* ---- 칩 이름 표시 / 수정 ---- */
+  function showChipName(el) {
+    const c = el.chip;
+    el.querySelector('.nm').textContent = c.name || c.hex;
+    el.title = (c.name || c.hex) + ' · 클릭: 불러오기 · 드래그: 순서 변경';
+  }
+  function renameChip(el) {
+    if (el.querySelector('input')) return;
+    const c = el.chip, nm = el.querySelector('.nm');
+    const input = document.createElement('input');
+    input.type = 'text'; input.className = 'ren'; input.spellcheck = false; input.maxLength = 40;
+    input.value = c.name || ''; input.placeholder = c.hex;
+    nm.classList.add('hidden'); nm.after(input);
+    el.draggable = false; // 입력창에서 마우스로 글자를 선택할 수 있게
+    input.focus(); input.select();
+
+    let done = false;
+    const finish = keep => {
+      if (done) return; done = true;
+      if (keep) { c.name = input.value.trim(); save(); }
+      input.remove(); nm.classList.remove('hidden'); el.draggable = true;
+      showChipName(el);
+      if (shownChip === c) showSwatchName();
+    };
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('keydown', e => {
+      if (e.isComposing) return; // 한글 조합 중 Enter 무시
+      if (e.key === 'Enter') finish(true);
+      else if (e.key === 'Escape') finish(false);
+    });
+  }
+
+  /* ---- 칩 드래그앤드롭 정렬 ---- */
+  let dragEl = null;
+  $('chips').addEventListener('dragover', e => {
+    if (!dragEl) return;
+    e.preventDefault();
+    const box = e.currentTarget, b = box.getBoundingClientRect();
+    if (e.clientX < b.left + 28) box.scrollLeft -= 10;
+    else if (e.clientX > b.right - 28) box.scrollLeft += 10;
+    const over = e.target.closest('.chip');
+    if (!over || over === dragEl) return;
+    const r = over.getBoundingClientRect();
+    const ref = e.clientX < r.left + r.width / 2 ? over : over.nextSibling;
+    if (ref !== dragEl) box.insertBefore(dragEl, ref);
+  });
+  $('chips').addEventListener('drop', e => { if (dragEl) e.preventDefault(); });
 
   $('chips').addEventListener('wheel', e => {
     const box = e.currentTarget;
@@ -452,9 +535,11 @@
     const it = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
     if (it) { loadImage(it.getAsFile()); e.preventDefault(); }
   });
-  ['dragover', 'dragenter'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.add('dragover'); }));
-  ['dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { e.preventDefault(); document.body.classList.remove('dragover'); }));
-  document.addEventListener('drop', e => loadImage(e.dataTransfer.files[0]));
+  // 파일을 끌어올 때만 처리 (컬러 칩 순서 변경 드래그는 제외)
+  const hasFiles = e => !!e.dataTransfer && e.dataTransfer.types.includes('Files');
+  ['dragover', 'dragenter'].forEach(n => document.addEventListener(n, e => { if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach(n => document.addEventListener(n, e => { if (!hasFiles(e)) return; e.preventDefault(); document.body.classList.remove('dragover'); }));
+  document.addEventListener('drop', e => { if (hasFiles(e)) loadImage(e.dataTransfer.files[0]); });
 })();
 </script>
 <script>
