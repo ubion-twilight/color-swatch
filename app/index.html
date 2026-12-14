@@ -72,7 +72,7 @@
   .swatch .hex{font-size:26px;font-weight:700;letter-spacing:.06em;font-variant-numeric:tabular-nums;cursor:pointer}
   .swatch .cname{max-width:90%;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .swatch .sub{font-size:14.3px;opacity:.85;font-variant-numeric:tabular-nums}
-  .chips{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding-bottom:4px}
+  .chips{position:relative;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding-bottom:4px}
   .chip{
     position:relative;flex:0 0 calc((100% - 24px) / 5);min-width:0;display:flex;flex-direction:column;
     align-items:center;gap:5px;padding:6px 4px;border-radius:9px;border:1px solid var(--line);
@@ -93,7 +93,8 @@
   .chip:hover .e{visibility:visible}
   .chip .ren{width:100%;padding:0 2px;font-size:11px;text-align:center;border-radius:4px;border-color:var(--accent);user-select:text}
   .chip.dragging{opacity:.4;border:1px dashed var(--accent)}
-  .chips .empty{flex:1}
+  .chip.ghost{visibility:hidden}
+  .chips .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:0 8px}
   .empty{color:var(--muted);font-size:12px;text-align:center;padding:14px 0}
   .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
   .count{font-size:11px;color:var(--muted)}
@@ -286,16 +287,16 @@
     const p = cur(), box = $('chips'); box.innerHTML = '';
     $('chipTitle').textContent = p.name;
     $('count').textContent = p.chips.length + '개';
-    if (!p.chips.length) { box.innerHTML = '<div class="empty" style="grid-column:1/-1">칩이 없습니다. 색을 고르고 “컬러 칩 추가”를 눌러보세요.</div>'; return; }
+    if (!p.chips.length) { box.innerHTML = '<div class="chip ghost" aria-hidden="true"><i class="dot"></i><span class="nm">&nbsp;</span></div><div class="empty">칩이 없습니다. 색을 고르고 “컬러 칩 추가”를 눌러보세요.</div>'; return; }
     p.chips.forEach(c => {
       const el = document.createElement('div'); el.className = 'chip'; el.draggable = true;
       el.chip = c;
-      el.innerHTML = '<i class="dot"></i><span class="nm"></span><button class="e" title="이름 수정">✎</button><button class="x" title="삭제">✕</button>';
+      el.innerHTML = '<i class="dot"></i><span class="nm"></span><button class="e" title="이름·HEX 수정">✎</button><button class="x" title="삭제">✕</button>';
       el.querySelector('.dot').style.background = c.hex;
       showChipName(el);
       el.addEventListener('click', e => { if (e.target.closest('.x, .e, input')) return; setColor(c.hex, false, c); });
-      el.querySelector('.nm').addEventListener('dblclick', () => renameChip(el));
-      el.querySelector('.e').addEventListener('click', () => renameChip(el));
+      el.querySelector('.nm').addEventListener('dblclick', () => editChip(el));
+      el.querySelector('.e').addEventListener('click', () => editChip(el));
       el.querySelector('.x').addEventListener('click', () => {
         p.chips = p.chips.filter(x => x.id !== c.id);
         if (shownChip === c) { shownChip = null; showSwatchName(); } save(); renderProjects(); renderChips();
@@ -318,35 +319,55 @@
     });
   }
 
-  /* ---- 칩 이름 표시 / 수정 ---- */
+  /* ---- 칩 이름 표시 / 이름·HEX 수정 ---- */
   function showChipName(el) {
     const c = el.chip;
     el.querySelector('.nm').textContent = c.name || c.hex;
     el.title = (c.name || c.hex) + ' · 클릭: 불러오기 · 드래그: 순서 변경';
   }
-  function renameChip(el) {
+  function editChip(el) {
     if (el.querySelector('input')) return;
-    const c = el.chip, nm = el.querySelector('.nm');
-    const input = document.createElement('input');
-    input.type = 'text'; input.className = 'ren'; input.spellcheck = false; input.maxLength = 40;
-    input.value = c.name || ''; input.placeholder = c.hex;
-    nm.classList.add('hidden'); nm.after(input);
+    const c = el.chip, nm = el.querySelector('.nm'), dot = el.querySelector('.dot');
+    const field = (value, placeholder, max) => {
+      const i = document.createElement('input');
+      i.type = 'text'; i.className = 'ren'; i.spellcheck = false; i.maxLength = max;
+      i.value = value; i.placeholder = placeholder;
+      return i;
+    };
+    const nameIn = field(c.name || '', '이름', 40);
+    const hexIn = field(c.hex, '#RRGGBB', 7);
+    nameIn.title = '이름'; hexIn.title = 'HEX';
+    nm.classList.add('hidden'); nm.after(nameIn, hexIn);
     el.draggable = false; // 입력창에서 마우스로 글자를 선택할 수 있게
-    input.focus(); input.select();
+    nameIn.focus(); nameIn.select();
+
+    // 입력하는 동안 칩 색상 미리보기
+    hexIn.addEventListener('input', () => { dot.style.background = normHex(hexIn.value) || c.hex; });
 
     let done = false;
     const finish = keep => {
       if (done) return; done = true;
-      if (keep) { c.name = input.value.trim(); save(); }
-      input.remove(); nm.classList.remove('hidden'); el.draggable = true;
+      let recolored = false;
+      if (keep) {
+        c.name = nameIn.value.trim();
+        const n = normHex(hexIn.value);
+        if (!n) toast('잘못된 HEX 값이라 기존 색을 유지합니다');
+        else if (n !== c.hex) { c.hex = n; recolored = true; }
+        save();
+      }
+      nameIn.remove(); hexIn.remove(); nm.classList.remove('hidden'); el.draggable = true;
+      dot.style.background = c.hex;
       showChipName(el);
-      if (shownChip === c) showSwatchName();
+      if (shownChip === c) { if (recolored) setColor(c.hex, false, c); else showSwatchName(); }
     };
-    input.addEventListener('blur', () => finish(true));
-    input.addEventListener('keydown', e => {
-      if (e.isComposing) return; // 한글 조합 중 Enter 무시
-      if (e.key === 'Enter') finish(true);
-      else if (e.key === 'Escape') finish(false);
+    [nameIn, hexIn].forEach(i => {
+      // 이름과 HEX 입력창 사이를 오갈 때는 편집 유지
+      i.addEventListener('blur', e => { if (e.relatedTarget !== nameIn && e.relatedTarget !== hexIn) finish(true); });
+      i.addEventListener('keydown', e => {
+        if (e.isComposing) return; // 한글 조합 중 Enter 무시
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
+      });
     });
   }
 
